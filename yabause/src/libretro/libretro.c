@@ -1188,8 +1188,24 @@ void retro_deinit(void)
    libretro_supports_bitmasks = false;
 }
 
+/* How many frames apart a running game's backup memory is looked at. */
+#define BACKUP_WRITE_FRAMES 60
+
+/* Writes the backup memory, the game's save, to its file when the game has
+ * written in it since the last time. Otherwise only the game's end would,
+ * and the program may go without one: a browser's tab closed or reloaded. */
+static void write_changed_backup_memory(void)
+{
+   if (!BupRamWritten)
+      return;
+   BupRamWritten = 0;
+   YabFlushBackups();
+}
+
 void retro_reset(void)
 {
+   /* The machine is made again, and reads its backup memory from the file. */
+   write_changed_backup_memory();
    YabauseResetButton();
    YabauseInit(&yinit);
    YabauseSetDecilineMode(1);
@@ -1197,6 +1213,7 @@ void retro_reset(void)
 
 void retro_run(void)
 {
+   static unsigned frames_to_backup_write = BACKUP_WRITE_FRAMES;
    unsigned i;
    bool fastforward = false;
    bool updated     = false;
@@ -1232,6 +1249,12 @@ void retro_run(void)
    // If no frame rendered, dupe
    if(!one_frame_rendered)
       video_cb(NULL, game_width, game_height, 0);
+
+   if (--frames_to_backup_write == 0)
+   {
+      frames_to_backup_write = BACKUP_WRITE_FRAMES;
+      write_changed_backup_memory();
+   }
 }
 
 #ifdef ANDROID
