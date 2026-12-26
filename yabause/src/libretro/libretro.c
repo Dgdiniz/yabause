@@ -54,7 +54,9 @@ int game_height;
 static bool one_frame_rendered = false;
 static bool hle_bios_force = false;
 static bool frameskip_enable = false;
-static int addon_cart_type = CART_NONE;
+/* The cartridge chosen, or the one the game's disc asks for. */
+#define CART_THE_GAME_NEEDS -1
+static int addon_cart_type = CART_THE_GAME_NEEDS;
 static int numthreads = 1;
 
 static bool libretro_supports_bitmasks = false;
@@ -641,8 +643,57 @@ bool retro_serialize(void *data, size_t size)
    return !error;
 }
 
+/* The games that need a cartridge with memory, or draw more with one, by the
+ * product number on their disc, and which of the two sizes: some do not run
+ * with the other, and a few games run with none only. The list is Mednafen's
+ * (mednafen/ss/db.c, Copyright (C) 2016-2021 Mednafen Team, under the GNU GPL
+ * version 2 or later). */
+static const struct
+{
+   const char *product;
+   int cart;
+} games_with_a_cart[] =
+{
+   { "T-1521G",    CART_DRAM8MBIT },  /* Astra Superstars (Japan) */
+   { "T-9904G",    CART_DRAM8MBIT },  /* Cotton 2 (Japan) */
+   { "T-1217G",    CART_DRAM8MBIT },  /* Cyberbots (Japan) */
+   { "GS-9107",    CART_DRAM8MBIT },  /* Fighter's History Dynamite (Japan) */
+   { "T-20109G",   CART_DRAM8MBIT },  /* Friends (Japan) */
+   { "T-14411G",   CART_DRAM8MBIT },  /* Groove on Fight (Japan) */
+   { "T-7032H-50", CART_DRAM8MBIT },  /* Marvel Super Heroes (Europe) */
+   { "T-1215G",    CART_DRAM8MBIT },  /* Marvel Super Heroes (Japan) */
+   { "T-3111G",    CART_DRAM8MBIT },  /* Metal Slug (Japan) */
+   { "T-22205G",   CART_DRAM8MBIT },  /* Noel 3 (Japan) */
+   { "T-20114G",   CART_DRAM8MBIT },  /* Pia Carrot e Youkoso!! 2 (Japan) */
+   { "T-3105G",    CART_DRAM8MBIT },  /* Real Bout Garou Densetsu (Japan) */
+   { "T-3119G",    CART_DRAM8MBIT },  /* Real Bout Garou Densetsu Special (Japan) */
+   { "T-3116G",    CART_DRAM8MBIT },  /* Samurai Spirits - Amakusa Kourin (Japan) */
+   { "T-3104G",    CART_DRAM8MBIT },  /* Samurai Spirits - Zankurou Musouken (Japan) */
+   { "T-16509G",   CART_DRAM8MBIT },  /* Super Real Mahjong P7 (Japan) */
+   { "T-16510G",   CART_DRAM8MBIT },  /* Super Real Mahjong P7 (Japan) */
+   { "T-3108G",    CART_DRAM8MBIT },  /* The King of Fighters '96 (Japan) */
+   { "T-3121G",    CART_DRAM8MBIT },  /* The King of Fighters '97 (Japan) */
+   { "T-1515G",    CART_DRAM8MBIT },  /* Waku Waku 7 (Japan) */
+   { "T-1245G",    CART_DRAM32MBIT }, /* Dungeons and Dragons Collection (Japan) */
+   { "T-1248G",    CART_DRAM32MBIT }, /* Final Fight Revenge (Japan) */
+   { "T-1238G",    CART_DRAM32MBIT }, /* Marvel Super Heroes vs. Street Fighter (Japan) */
+   { "T-1230G",    CART_DRAM32MBIT }, /* Pocket Fighter (Japan) */
+   { "T-1246G",    CART_DRAM32MBIT }, /* Street Fighter Zero 3 (Japan) */
+   { "T-1229G",    CART_DRAM32MBIT }, /* Vampire Savior (Japan) */
+   { "T-1226G",    CART_DRAM32MBIT }, /* X-Men vs. Street Fighter (Japan) */
+};
+
+static int cart_the_game_needs(void)
+{
+   size_t i;
+   for (i = 0; i < sizeof(games_with_a_cart) / sizeof(games_with_a_cart[0]); i++)
+      if (strcmp(cdip->itemnum, games_with_a_cart[i].product) == 0)
+         return games_with_a_cart[i].cart;
+   return CART_NONE;
+}
+
 /* Tells the frontend where the console's memories are, which change place when
- * the machine is made again. */
+ * the machine is made again or another cartridge is plugged in. */
 static void give_memory_map(void)
 {
    /* The main memory comes first, which is what achievements read, then the
@@ -684,13 +735,24 @@ static void give_memory_map(void)
    environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &mmaps);
 }
 
-/* Makes the machine, with the disc now in the drive. */
+/* Makes the machine, with the disc now in the drive and its cartridge. */
 static bool start_machine(void)
 {
+   int cart;
+
    yinit.cdpath   = disk_paths[disk_index];
-   yinit.carttype = addon_cart_type;
+   yinit.carttype = addon_cart_type == CART_THE_GAME_NEEDS ? CART_NONE : addon_cart_type;
    if (YabauseInit(&yinit) != 0)
       return false;
+
+   /* The machine has read the disc's header and run nothing yet: a cartridge
+    * plugged in now is there as if from the start. */
+   if (addon_cart_type == CART_THE_GAME_NEEDS && (cart = cart_the_game_needs()) != CART_NONE)
+   {
+      log_cb(RETRO_LOG_INFO, "This game uses a cartridge of %d MB of memory\n", cart == CART_DRAM32MBIT ? 4 : 1);
+      if (CartChange(cart) != 0)
+         return false;
+   }
 
    OSDChangeCore(OSDCORE_DUMMY);
    YabauseSetDecilineMode(1);
@@ -700,9 +762,15 @@ static bool start_machine(void)
 
 bool retro_unserialize(const void *data, size_t size)
 {
+   int cart = CartridgeArea->carttype;
+
    ScspMuteAudio(SCSP_MUTE_SYSTEM);
    int error = YabLoadStateBuffer(data, size);
    ScspUnMuteAudio(SCSP_MUTE_SYSTEM);
+
+   /* A state may bring a cartridge with it. */
+   if (CartridgeArea->carttype != cart)
+      give_memory_map();
 
    return !error;
 }
@@ -757,7 +825,9 @@ static void check_variables(void)
    var.value = NULL;
    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
    {
-      if (strcmp(var.value, "none") == 0)
+      if (strcmp(var.value, "auto") == 0)
+         addon_cart_type = CART_THE_GAME_NEEDS;
+      else if (strcmp(var.value, "none") == 0)
          addon_cart_type = CART_NONE;
       else if (strcmp(var.value, "1M_ram") == 0)
          addon_cart_type = CART_DRAM8MBIT;

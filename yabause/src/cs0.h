@@ -71,6 +71,8 @@ typedef struct
 extern cartridge_struct *CartridgeArea;
 
 int CartInit(const char *filename, int);
+// Puts another cartridge in the slot, its memory clear, for a machine that is not running
+int CartChange(int type);
 void CartFlush(void);
 void CartDeInit(void);
 

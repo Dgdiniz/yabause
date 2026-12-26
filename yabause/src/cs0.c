@@ -27,7 +27,9 @@
 #include "cs0.h"
 #include "error.h"
 #include "japmodem.h"
+#include "memory.h"
 #include "netlink.h"
+#include "sh2core.h"
 
 cartridge_struct *CartridgeArea;
 
@@ -1404,34 +1406,73 @@ void CartDeInit(void)
 
 //////////////////////////////////////////////////////////////////////////////
 
+int CartChange(int type)
+{
+   int ret;
+
+   CartDeInit();
+   if ((ret = CartInit(NULL, type)) != 0)
+   {
+      // There is no room for it: the slot is left empty
+      CartDeInit();
+      CartInit(NULL, CART_NONE);
+   }
+
+   // The processors reach a cartridge through the functions of its type
+   MappedMemoryInit(MSH2, SSH2, SH1);
+   return ret;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+
+// How much memory a cartridge that adds some to the console's has
+static u32 CartDramSize(int type)
+{
+   switch (type)
+   {
+      case CART_DRAM8MBIT:
+         return 0x100000;
+      case CART_DRAM32MBIT:
+         return 0x400000;
+      default:
+         return 0;
+   }
+}
+
+//////////////////////////////////////////////////////////////////////////////
+
 int CartSaveState(void ** stream)
 {
    int offset;
+   u32 dramsize = CartDramSize(CartridgeArea->carttype);
 
-   offset = MemStateWriteHeader(stream, "CART", 1);
+   // Version 2 has the cartridge's memory after its type
+   offset = MemStateWriteHeader(stream, "CART", dramsize ? 2 : 1);
 
    // Write cart type
    MemStateWrite((void *)&CartridgeArea->carttype, 4, 1, stream);
 
-   // Write the areas associated with the cart type here
+   if (dramsize)
+      MemStateWrite((void *)CartridgeArea->dram, dramsize, 1, stream);
 
    return MemStateFinishHeader(stream, offset);
 }
 
 //////////////////////////////////////////////////////////////////////////////
 
-int CartLoadState(const void * stream, UNUSED int version, int size)
+int CartLoadState(const void * stream, int version, int size)
 {
    int newtype;
-   size_t num_read = 0;
+   u32 dramsize;
 
    // Read cart type
    MemStateRead((void *)&newtype, 4, 1, stream);
 
-   // Check to see if old cart type and new cart type match, if they don't,
-   // reallocate memory areas
-
-   // Read the areas associated with the cart type here
+   // A state with a cartridge's memory brings the cartridge with it, whichever
+   // is plugged in now. One without leaves the cartridge as it is.
+   dramsize = version > 1 ? CartDramSize(newtype) : 0;
+   if (dramsize && (CartridgeArea->carttype == newtype || CartChange(newtype) == 0))
+      MemStateRead((void *)CartridgeArea->dram, dramsize, 1, stream);
 
    return size;
 }

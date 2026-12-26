@@ -68,16 +68,17 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "yabause_addon_cartridge",
       "Add-on Cartridge (Restart Required)",
       NULL,
-      "Emulate an add-on RAM expansion cartridge. Some games require this to be played, while a few others will have improved performance.",
+      "Emulate an add-on RAM expansion cartridge. Some games require this to be played, while a few others will have improved performance. 'Automatic' plugs in the one the game needs, if it needs any.",
       NULL,
       NULL,
       {
+         { "auto", "Automatic" },
          { "none", "disabled" },
          { "1M_ram", "1MB RAM" },
          { "4M_ram", "4MB RAM" },
          { NULL, NULL},
       },
-      "none"
+      "auto"
    },
    {
       "yabause_multitap_port1",

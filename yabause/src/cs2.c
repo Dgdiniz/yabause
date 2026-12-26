@@ -4129,13 +4129,14 @@ u8 Cs2GetIP(int autoregion) {
          cdip->system[16]='\0';
          memcpy(cdip->company, buf+0x10, 16);
          cdip->company[16]='\0';
-         sscanf(buf+0x20, "%s", cdip->itemnum);
+         // A field that is full has no space after it: each is read to its own length
+         sscanf(buf+0x20, "%10s", cdip->itemnum);
          memcpy(cdip->version, buf+0x2A, 6);
          cdip->version[6]='\0';
          sprintf(cdip->date, "%c%c/%c%c/%c%c%c%c", buf[0x34], buf[0x35], buf[0x36], buf[0x37], buf[0x30], buf[0x31], buf[0x32], buf[0x33]);
-         sscanf(buf+0x38, "%s", cdip->cdinfo);
-         sscanf(buf+0x40, "%s", cdip->region);
-         sscanf(buf+0x50, "%s", cdip->peripheral);
+         sscanf(buf+0x38, "%8s", cdip->cdinfo);
+         sscanf(buf+0x40, "%10s", cdip->region);
+         sscanf(buf+0x50, "%16s", cdip->peripheral);
          memcpy(cdip->gamename, buf+0x60, 112);
          cdip->gamename[112]='\0';
 #ifdef WORDS_BIGENDIAN
