@@ -641,6 +641,63 @@ bool retro_serialize(void *data, size_t size)
    return !error;
 }
 
+/* Tells the frontend where the console's memories are, which change place when
+ * the machine is made again. */
+static void give_memory_map(void)
+{
+   /* The main memory comes first, which is what achievements read, then the
+    * memories of the chips and the one the console keeps its saves in, each
+    * where the processors see it. A 16-bit word of the main memory, of the
+    * colours and of the sound's memory is kept in this computer's order, and
+    * the others byte by byte as the console has them. */
+   struct retro_memory_descriptor descs[9] =
+   {
+      { RETRO_MEMDESC_SYSTEM_RAM, LowWram,      0, 0x0200000, 0, 0, 0x100000, "LowWram"  },
+      { RETRO_MEMDESC_SYSTEM_RAM, HighWram,     0, 0x6000000, 0, 0, 0x100000, "HighWram" },
+      { RETRO_MEMDESC_VIDEO_RAM,  Vdp1Ram,      0, 0x5C00000, 0, 0, 0x080000, "VDP1VRAM" },
+      { RETRO_MEMDESC_VIDEO_RAM,  Vdp2Ram,      0, 0x5E00000, 0, 0, 0x080000, "VDP2VRAM" },
+      { RETRO_MEMDESC_VIDEO_RAM,  Vdp2ColorRam, 0, 0x5F00000, 0, 0, 0x001000, "VDP2CRAM" },
+      { 0,                        SoundRam,     0, 0x5A00000, 0, 0, 0x080000, "SOUNDRAM" },
+      { RETRO_MEMDESC_SAVE_RAM,   BupRam,       0, 0x0180000, 0, 0, 0x010000, "BACKUP"   },
+   };
+   struct retro_memory_map mmaps = {0};
+
+   mmaps.descriptors     = descs;
+   mmaps.num_descriptors = 7;
+   /* A cartridge's extra memory: 4 MB in one piece, or 1 MB in two halves. */
+   if (CartridgeArea->carttype == CART_DRAM32MBIT)
+   {
+      struct retro_memory_descriptor whole =
+         { 0, CartridgeArea->dram, 0, 0x2400000, 0, 0, 0x400000, "CARTRAM" };
+      descs[mmaps.num_descriptors++] = whole;
+   }
+   else if (CartridgeArea->carttype == CART_DRAM8MBIT)
+   {
+      struct retro_memory_descriptor first =
+         { 0, CartridgeArea->dram, 0, 0x2400000, 0, 0, 0x080000, "CARTRAM" };
+      struct retro_memory_descriptor second =
+         { 0, CartridgeArea->dram, 0x080000, 0x2600000, 0, 0, 0x080000, "CARTRAM" };
+      descs[mmaps.num_descriptors++] = first;
+      descs[mmaps.num_descriptors++] = second;
+   }
+
+   environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &mmaps);
+}
+
+/* Makes the machine, with the disc now in the drive. */
+static bool start_machine(void)
+{
+   yinit.cdpath   = disk_paths[disk_index];
+   yinit.carttype = addon_cart_type;
+   if (YabauseInit(&yinit) != 0)
+      return false;
+
+   OSDChangeCore(OSDCORE_DUMMY);
+   YabauseSetDecilineMode(1);
+   give_memory_map();
+   return true;
+}
+
 bool retro_unserialize(const void *data, size_t size)
 {
    ScspMuteAudio(SCSP_MUTE_SYSTEM);
@@ -1018,7 +1075,7 @@ void retro_init(void)
 
 bool retro_load_game(const struct retro_game_info *info)
 {
-   int ret;
+   bool ret;
 
    if (!info)
       return false;
@@ -1094,7 +1151,6 @@ bool retro_load_game(const struct retro_game_info *info)
    }
 
    yinit.cdcoretype           = CDCORE_ISO;
-   yinit.cdpath               = disk_paths[disk_index];
    /* Emulate BIOS */
    yinit.biospath             = (bios_path[0] != '\0' && does_file_exist(bios_path) && !hle_bios_force) ? bios_path : NULL;
    yinit.percoretype          = PERCORE_LIBRETRO;
@@ -1112,7 +1168,6 @@ bool retro_load_game(const struct retro_game_info *info)
 #else
    yinit.m68kcoretype         = M68KCORE_C68K;
 #endif
-   yinit.carttype             = addon_cart_type;
    yinit.regionid             = REGION_AUTODETECT;
    yinit.buppath              = bup_path;
    yinit.use_new_scsp         = 0;
@@ -1129,52 +1184,13 @@ bool retro_load_game(const struct retro_game_info *info)
 #endif
 
    log_cb(RETRO_LOG_DEBUG, "Starting emulation\n");
-   ret = YabauseInit(&yinit);
-   OSDChangeCore(OSDCORE_DUMMY);
-   YabauseSetDecilineMode(1);
+   ret = start_machine();
 
    log_cb(RETRO_LOG_DEBUG, "Enabling cheevos\n");
    bool cheevos_supported                  = true;
-   struct retro_memory_map mmaps           = {0};
-   /* The main memory comes first, which is what achievements read, then the
-    * memories of the chips and the one the console keeps its saves in, each
-    * where the processors see it. A 16-bit word of the main memory, of the
-    * colours and of the sound's memory is kept in this computer's order, and
-    * the others byte by byte as the console has them. */
-   struct retro_memory_descriptor descs[9] =
-   {
-      { RETRO_MEMDESC_SYSTEM_RAM, LowWram,      0, 0x0200000, 0, 0, 0x100000, "LowWram"  },
-      { RETRO_MEMDESC_SYSTEM_RAM, HighWram,     0, 0x6000000, 0, 0, 0x100000, "HighWram" },
-      { RETRO_MEMDESC_VIDEO_RAM,  Vdp1Ram,      0, 0x5C00000, 0, 0, 0x080000, "VDP1VRAM" },
-      { RETRO_MEMDESC_VIDEO_RAM,  Vdp2Ram,      0, 0x5E00000, 0, 0, 0x080000, "VDP2VRAM" },
-      { RETRO_MEMDESC_VIDEO_RAM,  Vdp2ColorRam, 0, 0x5F00000, 0, 0, 0x001000, "VDP2CRAM" },
-      { 0,                        SoundRam,     0, 0x5A00000, 0, 0, 0x080000, "SOUNDRAM" },
-      { RETRO_MEMDESC_SAVE_RAM,   BupRam,       0, 0x0180000, 0, 0, 0x010000, "BACKUP"   },
-   };
-
-   mmaps.descriptors     = descs;
-   mmaps.num_descriptors = 7;
-   /* A cartridge's extra memory: 4 MB in one piece, or 1 MB in two halves. */
-   if (!ret && addon_cart_type == CART_DRAM32MBIT)
-   {
-      struct retro_memory_descriptor whole =
-         { 0, CartridgeArea->dram, 0, 0x2400000, 0, 0, 0x400000, "CARTRAM" };
-      descs[mmaps.num_descriptors++] = whole;
-   }
-   else if (!ret && addon_cart_type == CART_DRAM8MBIT)
-   {
-      struct retro_memory_descriptor first =
-         { 0, CartridgeArea->dram, 0, 0x2400000, 0, 0, 0x080000, "CARTRAM" };
-      struct retro_memory_descriptor second =
-         { 0, CartridgeArea->dram, 0x080000, 0x2600000, 0, 0, 0x080000, "CARTRAM" };
-      descs[mmaps.num_descriptors++] = first;
-      descs[mmaps.num_descriptors++] = second;
-   }
-
-   environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &mmaps);
    environ_cb(RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS, &cheevos_supported);
 
-   return !ret;
+   return ret;
 }
 
 bool retro_load_game_special(unsigned game_type, const struct retro_game_info *info, size_t num_info)
@@ -1231,11 +1247,10 @@ static void write_changed_backup_memory(void)
 
 void retro_reset(void)
 {
-   /* The machine is made again, and reads its backup memory from the file. */
-   write_changed_backup_memory();
-   YabauseResetButton();
-   YabauseInit(&yinit);
-   YabauseSetDecilineMode(1);
+   /* The machine is taken down, which writes its backup memory to the file,
+    * and made again, which reads it from there. */
+   YabauseDeInit();
+   start_machine();
 }
 
 void retro_run(void)
